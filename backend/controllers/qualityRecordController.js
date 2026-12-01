@@ -10,6 +10,16 @@ const parseIfString = (val) => {
   return {};
 };
 
+/* ───────── PARSE ARRAY (safe) ───────── */
+const parseIfArray = (val) => {
+  if (!val) return [];
+  if (Array.isArray(val)) return val;
+  if (typeof val === "string") {
+    try { const p = JSON.parse(val); return Array.isArray(p) ? p : []; } catch { return []; }
+  }
+  return [];
+};
+
 /* ───────── FIX ALL NESTED OBJECTS ───────── */
 const fixNested = (body) => {
   body.inspectionTesting = parseIfString(body.inspectionTesting);
@@ -22,6 +32,16 @@ const fixNested = (body) => {
   body.efficiencyDetails = parseIfString(body.efficiencyDetails);
   if (body.assembledProof) {
     body.assembledProof  = parseIfString(body.assembledProof);
+  }
+  /* ── processTechnicians — parse nested arrays ── */
+  if (body.processTechnicians) {
+    const pt = parseIfString(body.processTechnicians);
+    body.processTechnicians = {
+      dismantled:  parseIfArray(pt.dismantled),
+      wireRemoved: parseIfArray(pt.wireRemoved),
+      rewound:     parseIfArray(pt.rewound),
+      assembled:   parseIfArray(pt.assembled),
+    };
   }
   return body;
 };
@@ -83,6 +103,12 @@ const deepMergeNested = (existing, incoming) => ({
   assembledProof: {
     ...(existing.assembledProof     || {}),
     ...(incoming.assembledProof     || {}),
+  },
+  processTechnicians: {
+    dismantled:  incoming.processTechnicians?.dismantled  ?? (existing.processTechnicians?.dismantled  || []),
+    wireRemoved: incoming.processTechnicians?.wireRemoved ?? (existing.processTechnicians?.wireRemoved || []),
+    rewound:     incoming.processTechnicians?.rewound     ?? (existing.processTechnicians?.rewound     || []),
+    assembled:   incoming.processTechnicians?.assembled   ?? (existing.processTechnicians?.assembled   || []),
   },
 });
 

@@ -134,17 +134,42 @@ export default function AdminQualityRecordForm() {
   const [editingId, setEditingId] = useState(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
 
+  /* ─── Track which worker-submitted records admin has viewed ─── */
+  const [viewedIds, setViewedIds] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem("srw_viewed_worker_records") || "[]")); }
+    catch { return new Set(); }
+  });
+  const markViewed = (id) => {
+    setViewedIds(prev => {
+      const next = new Set(prev);
+      next.add(String(id));
+      localStorage.setItem("srw_viewed_worker_records", JSON.stringify([...next]));
+      return next;
+    });
+  };
+
   /* ─── SERVICE LIST FOR SRF DROPDOWN ─── */
   const [serviceList, setServiceList] = useState([]);
   const [techSuggestions, setTechSuggestions] = useState([]);
 
+  /* ─── ALL TECHNICIANS (from /api/technicians) ─── */
+  const [allTechnicians, setAllTechnicians] = useState([]);
+  const [processTechnicians, setProcessTechnicians] = useState({
+    dismantled: [], wireRemoved: [], rewound: [], assembled: [],
+  });
+
+  /* ─── Worker session detection ─── */
+  const isWorkerSession = !!localStorage.getItem('workerToken');
+  const _workerToken = localStorage.getItem('workerToken'); // kept for reference
+
   /* ─── FETCH ─── */
   const fetchRecords = async () => {
     try {
-      const { data } = await api.get("/quality-record");
+      const endpoint = isWorkerSession ? '/worker/quality-records' : '/quality-record';
+      const { data } = await api.get(endpoint);
       setRecords(data);
     } catch {
-      toast.error("Failed to fetch records");
+      toast.error('Failed to fetch records');
     }
   };
 
@@ -168,10 +193,35 @@ export default function AdminQualityRecordForm() {
   useEffect(() => {
     fetchRecords();
     fetchServiceList();
+    // Fetch all technicians for the manual dropdown (admin only).
+    // Merge names from BOTH the Technician roster (/api/technicians)
+    // and the Worker roster (/api/admin/workers) — same sources as
+    // TechnicianWorkStatus — so every registered worker/technician appears.
+    if (!isWorkerSession) {
+      Promise.allSettled([
+        api.get("/technicians"),
+        api.get("/admin/workers"),
+      ]).then(([techRes, workerRes]) => {
+        const techNames   = techRes.status === "fulfilled"
+          ? (techRes.value.data   || []).map(t => t.name).filter(Boolean)
+          : [];
+        const workerNames = workerRes.status === "fulfilled"
+          ? (workerRes.value.data || []).map(w => w.name).filter(Boolean)
+          : [];
+        // Deduplicate: preserve order (technicians first, then extra workers)
+        const merged = [...new Set([...techNames, ...workerNames])];
+        setAllTechnicians(merged);
+      });
+    }
     if (location.state?.editData) {
       handleEdit(location.state.editData);
       setIsFormOpen(true);
     }
+
+    // Auto-refresh for both admin and worker: poll every 5s.
+    // Admin picks up new worker submissions; workers pick up admin deletions.
+    const interval = setInterval(fetchRecords, 5000);
+    return () => clearInterval(interval);
   }, [location.state]);
 
   /* ─── CHANGE HANDLERS ─── */
@@ -199,38 +249,67 @@ export default function AdminQualityRecordForm() {
     const md = svc.motorDetails || {};
     const history = svc.workHistory || [];
 
-    // 1. Get all unique technicians who touched this motor for suggestions
+    // 1. All unique technicians who touched this motor (for datalist suggestions)
     const historyTechs = [...new Set(history.map(h => h.technician).filter(Boolean))];
     if (svc.technician && !historyTechs.includes(svc.technician)) {
       historyTechs.push(svc.technician);
     }
     setTechSuggestions(historyTechs);
 
-    // 2. Find specific technicians for Section 9 based on workHistory
-    const findLastTechFor = (...stages) => {
-      for (const stage of stages) {
-        const entry = [...history].reverse().find(h => h.stage === stage);
-        if (entry && entry.technician) return entry.technician;
-      }
-      return "";
+    // 2. ALL unique technicians per stage (not just the last one)
+    const techsForStages = (...stages) => {
+      const names = [];
+      history.forEach(h => {
+        if (stages.includes(h.stage) && h.technician && !names.includes(h.technician)) {
+          names.push(h.technician);
+        }
+      });
+      return names;
     };
+
+    // Dismantled  → Dismantling + Inspection stages
+    // Wire Removed → Dismantling stage only
+    // Rewound     → Rewinding stage
+    // Assembled   → Assembling + Testing stages
+    const autoTechs = {
+      dismantled:  techsForStages("Dismantling", "Inspection"),
+      wireRemoved: techsForStages("Dismantling"),
+      rewound:     techsForStages("Rewinding"),
+      assembled:   techsForStages("Assembling", "Testing"),
+    };
+
+    // Fall back to current technician if no history entry for dismantled
+    if (autoTechs.dismantled.length === 0 && svc.technician) {
+      autoTechs.dismantled = [svc.technician];
+    }
+
+    // 3. Set processTechnicians state (auto-populated from workHistory)
+    setProcessTechnicians(autoTechs);
+
+    // 4. Gate Pass auto-fill: motorDetails.gatePassNumber / gatePassDate
+    const gpNumber = md.gatePassNumber || "";
+    const gpDate   = md.gatePassDate
+      ? new Date(md.gatePassDate).toISOString().split("T")[0]
+      : "";
 
     setFormData(prev => ({
       ...prev,
-      srfNumber:    svc.srfNumber    || prev.srfNumber,
-      companyName:  svc.customerName || prev.companyName,
-      address:      svc.address      || prev.address,
-      date:         svc.updatedDate
-                      ? new Date(svc.updatedDate).toISOString().split("T")[0]
-                      : prev.date,
+      srfNumber:     svc.srfNumber    || prev.srfNumber,
+      companyName:   svc.customerName || prev.companyName,
+      address:       svc.address      || prev.address,
+      date:          svc.updatedDate
+                       ? new Date(svc.updatedDate).toISOString().split("T")[0]
+                       : prev.date,
+      partyGPNumber: gpNumber || prev.partyGPNumber,
+      partyGPDate:   gpDate   || prev.partyGPDate,
 
-      // Auto-fill Section 9 Process Details from workHistory stages
+      // Keep processDetails string fields for backward compat (PDF etc.)
       processDetails: {
         ...prev.processDetails,
-        dismantled:  findLastTechFor("Dismantling", "Inspection") || svc.technician || "",
-        wireRemoved: findLastTechFor("Dismantling") || "",
-        rewound:     findLastTechFor("Rewinding") || "",
-        assembled:   findLastTechFor("Assembling", "Testing") || "",
+        dismantled:  autoTechs.dismantled.join(", "),
+        wireRemoved: autoTechs.wireRemoved.join(", "),
+        rewound:     autoTechs.rewound.join(", "),
+        assembled:   autoTechs.assembled.join(", "),
       },
 
       inspectionTesting: {
@@ -295,14 +374,30 @@ export default function AdminQualityRecordForm() {
 
     setLoading(true);
     try {
+      // Keep processDetails strings in sync with processTechnicians arrays
+      // so QualityRecordView (which reads prd.dismantled string) stays correct
+      const syncedProcessDetails = {
+        ...formData.processDetails,
+        dismantled:  processTechnicians.dismantled.join(", "),
+        wireRemoved: processTechnicians.wireRemoved.join(", "),
+        rewound:     processTechnicians.rewound.join(", "),
+        assembled:   processTechnicians.assembled.join(", "),
+      };
+      const payload = {
+        ...formData,
+        processDetails: syncedProcessDetails,
+        processTechnicians,
+      };
       if (editingId) {
-        await api.put(`/quality-record/${editingId}`, formData);
+        await api.put(`/quality-record/${editingId}`, payload);
         toast.success("Record Updated ✓");
       } else {
-        await api.post("/quality-record", formData);
-        toast.success("Record Saved ✓");
+        const _createEndpoint = isWorkerSession ? '/worker/quality-records' : '/quality-record';
+        await api.post(_createEndpoint, payload);
+        toast.success('Record Saved ✓');
       }
       setFormData(initialState);
+      setProcessTechnicians({ dismantled: [], wireRemoved: [], rewound: [], assembled: [] });
       setEditingId(null);
       setIsFormOpen(false);
       fetchRecords();
@@ -339,6 +434,23 @@ export default function AdminQualityRecordForm() {
       efficiencyDetails:  { ...initialState.efficiencyDetails,  ...(record.efficiencyDetails  || {}) },
       assembledProof:     { ...initialState.assembledProof,     ...(record.assembledProof     || {}) },
       loadTesting: record.loadTesting?.length ? record.loadTesting : initialState.loadTesting,
+    });
+    // Restore processTechnicians — backward-compatible with old records.
+    // Old records stored technicians as processDetails strings ("Rajan, Kumar").
+    // New records store them as processTechnicians arrays.
+    // Helper: prefer the saved array; fall back to splitting the old string.
+    const restoreTechs = (field) => {
+      const saved = record.processTechnicians?.[field];
+      if (Array.isArray(saved) && saved.length > 0) return saved;
+      // Fall back: split old processDetails string by ", " or ","
+      const str = record.processDetails?.[field] || "";
+      return str ? str.split(/,\s*/).map(s => s.trim()).filter(Boolean) : [];
+    };
+    setProcessTechnicians({
+      dismantled:  restoreTechs("dismantled"),
+      wireRemoved: restoreTechs("wireRemoved"),
+      rewound:     restoreTechs("rewound"),
+      assembled:   restoreTechs("assembled"),
     });
     setEditingId(record._id);
     setIsFormOpen(true);
@@ -789,30 +901,60 @@ export default function AdminQualityRecordForm() {
               </div>
 
               {/* ══ SECTION 9: PROCESS ROW ══ */}
-              <SectionTitle>Section 9 — Process Details (Auto-filled from Workflow)</SectionTitle>
+              <SectionTitle>Section 9 — Process Details</SectionTitle>
               <div className="grid grid-cols-2 md:grid-cols-4 border-b border-blue-200">
                 {[
-                  ["Dismantled",   "dismantled",  "Dismantling stage"],
-                  ["Wire Removed", "wireRemoved", "Dismantling stage"],
-                  ["Rewound",      "rewound",     "Rewinding stage"],
-                  ["Assembled",    "assembled",   "Assembling/Testing stage"],
+                  ["Dismantled",   "dismantled",  "Dismantling"],
+                  ["Wire Removed", "wireRemoved", "Dismantling"],
+                  ["Rewound",      "rewound",     "Rewinding"],
+                  ["Assembled",    "assembled",   "Assembling"],
                 ].map(([label, field, hint], i) => (
-                  <div key={field} className={`border-r border-blue-100 flex flex-col min-h-[42px] ${i === 3 ? "border-r-0" : ""}`}>
-                    <span className="text-[9px] font-black text-slate-500 uppercase px-2 py-1 bg-slate-50 border-b border-blue-100 leading-tight">{label}</span>
-                    <div className="flex-1 px-2 py-1">
-                      <input
-                        list={`tech-list-${field}`}
-                        value={formData.processDetails[field]}
-                        onChange={e => nested("processDetails", field, e.target.value)}
-                        placeholder={formData.srfNumber ? "Auto-filled" : "Select SRF first"}
-                        className="w-full text-[11px] bg-transparent outline-none border-b border-transparent focus:border-blue-500 py-0.5 text-slate-800 placeholder-slate-300"
-                      />
-                      <datalist id={`tech-list-${field}`}>
-                        {techSuggestions.map(t => (
-                          <option key={t} value={t} />
+                  <div key={field} className={`border-r border-blue-100 flex flex-col min-h-[60px] ${i === 3 ? "border-r-0" : ""}`}>
+                    <span className="text-[9px] font-black text-slate-500 uppercase px-2 py-1 bg-slate-50 border-b border-blue-100 leading-tight">
+                      {label}
+                    </span>
+                    <div className="flex-1 px-2 py-1 space-y-1">
+                      {/* Selected technicians as chips */}
+                      <div className="flex flex-wrap gap-1">
+                        {(processTechnicians[field] || []).map(name => (
+                          <span key={name} className="inline-flex items-center gap-1 bg-blue-100 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                            {name}
+                            <button
+                              type="button"
+                              onClick={() => setProcessTechnicians(prev => ({
+                                ...prev,
+                                [field]: prev[field].filter(n => n !== name)
+                              }))}
+                              className="text-blue-400 hover:text-red-500 ml-0.5 leading-none"
+                            >×</button>
+                          </span>
                         ))}
-                      </datalist>
-                      <p className="text-[8px] text-slate-400 mt-0.5">{hint}</p>
+                      </div>
+                      {/* Dropdown to add technician */}
+                      {!isWorkerSession && (
+                        <select
+                          value=""
+                          onChange={e => {
+                            const name = e.target.value;
+                            if (!name) return;
+                            if ((processTechnicians[field] || []).includes(name)) return;
+                            setProcessTechnicians(prev => ({
+                              ...prev,
+                              [field]: [...(prev[field] || []), name]
+                            }));
+                          }}
+                          className="w-full text-[11px] bg-transparent outline-none border-b border-transparent focus:border-blue-500 py-0.5 text-slate-500 cursor-pointer"
+                        >
+                          <option value="">+ Add technician</option>
+                          {allTechnicians
+                            .filter(name => !(processTechnicians[field] || []).includes(name))
+                            .map(name => (
+                              <option key={name} value={name}>{name}</option>
+                            ))
+                          }
+                        </select>
+                      )}
+                      <p className="text-[8px] text-slate-400">{hint} stage</p>
                     </div>
                   </div>
                 ))}
@@ -967,31 +1109,78 @@ export default function AdminQualityRecordForm() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {records.map(rec => (
+              {records.map(rec => {
+                const isWorkerRecord = !!rec.uploadedBy?.workerName;
+                const isNew = isWorkerRecord && !viewedIds.has(String(rec._id));
+                const submittedAt = rec.createdAt
+                  ? new Date(rec.createdAt).toLocaleString("en-IN", {
+                      day: "2-digit", month: "short", year: "numeric",
+                      hour: "2-digit", minute: "2-digit", hour12: true,
+                    })
+                  : null;
+
+                return (
                 <div
                   key={rec._id}
-                  className="bg-white border border-slate-200 hover:border-blue-500 hover:shadow-md transition-all group overflow-hidden"
+                  className={`bg-white border hover:shadow-md transition-all group overflow-hidden relative ${
+                    isNew
+                      ? "border-emerald-400 ring-1 ring-emerald-300"
+                      : isWorkerRecord
+                        ? "border-emerald-200 hover:border-emerald-500"
+                        : "border-slate-200 hover:border-blue-500"
+                  }`}
                 >
+                  {/* NEW pulse dot */}
+                  {isNew && (
+                    <span className="absolute top-2 left-2 z-10 flex h-2.5 w-2.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                    </span>
+                  )}
+
                   {/* Card header stripe */}
-                  <div className="bg-blue-700 px-3 py-2 flex justify-between items-center">
+                  <div className={`px-3 py-2 flex justify-between items-center ${isWorkerRecord ? "bg-emerald-700" : "bg-blue-700"}`}>
                     <span className="text-white text-[10px] font-black uppercase tracking-widest">
                       #{rec.srfNumber || "N/A"}
                     </span>
                     <div className="flex gap-1">
                       <button onClick={() => generatePDF(rec)} title="Download PDF"
-                        className="p-1 bg-blue-600 hover:bg-green-600 rounded text-white transition-colors">
+                        className={`p-1 rounded text-white transition-colors ${isWorkerRecord ? "bg-emerald-600 hover:bg-green-500" : "bg-blue-600 hover:bg-green-600"}`}>
                         <Download size={13}/>
                       </button>
-                      <button onClick={() => handleEdit(rec)} title="Edit"
-                        className="p-1 bg-blue-600 hover:bg-yellow-500 rounded text-white transition-colors">
+                      <button onClick={() => { markViewed(rec._id); handleEdit(rec); }} title="Edit"
+                        className={`p-1 rounded text-white transition-colors ${isWorkerRecord ? "bg-emerald-600 hover:bg-yellow-500" : "bg-blue-600 hover:bg-yellow-500"}`}>
                         <Edit3 size={13}/>
                       </button>
                       <button onClick={() => handleDelete(rec._id)} title="Delete"
-                        className="p-1 bg-blue-600 hover:bg-red-600 rounded text-white transition-colors">
+                        className={`p-1 rounded text-white transition-colors ${isWorkerRecord ? "bg-emerald-600 hover:bg-red-600" : "bg-blue-600 hover:bg-red-600"}`}>
                         <Trash2 size={13}/>
                       </button>
                     </div>
                   </div>
+
+                  {/* Worker badge row */}
+                  {isWorkerRecord && (
+                    <div className="flex items-center justify-between px-3 py-1.5 bg-emerald-50 border-b border-emerald-100">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[9px] font-black bg-emerald-500 text-white px-1.5 py-0.5 rounded uppercase tracking-wider">
+                          Worker
+                        </span>
+                        <span className="text-[10px] font-bold text-emerald-700 truncate max-w-[100px]">
+                          {rec.uploadedBy.workerName}
+                        </span>
+                      </div>
+                      {isNew && (
+                        <button
+                          onClick={() => markViewed(rec._id)}
+                          className="text-[8px] font-black bg-emerald-100 hover:bg-emerald-200 text-emerald-700 px-1.5 py-0.5 rounded uppercase tracking-wide transition-colors"
+                          title="Mark as viewed"
+                        >
+                          NEW ✓
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {/* Card body */}
                   <div className="px-3 py-3 space-y-1.5">
@@ -1000,13 +1189,19 @@ export default function AdminQualityRecordForm() {
                       <p><span className="font-bold text-slate-400 uppercase">Date:</span> {rec.date ? new Date(rec.date).toLocaleDateString("en-IN") : "N/A"}</p>
                       <p><span className="font-bold text-slate-400 uppercase">Make:</span> {rec.inspectionTesting?.make || "—"}</p>
                       <p><span className="font-bold text-slate-400 uppercase">HP:</span> {rec.inspectionTesting?.hp || "—"} &nbsp;|&nbsp; <span className="font-bold text-slate-400 uppercase">RPM:</span> {rec.inspectionTesting?.rpm || "—"}</p>
+                      {isWorkerRecord && submittedAt && (
+                        <p className="text-emerald-600 font-bold pt-0.5 border-t border-emerald-100 mt-1">
+                          <span className="text-slate-400 uppercase">Submitted:</span> {submittedAt}
+                        </p>
+                      )}
                     </div>
                     {rec.assembledProof?.imageUrl && (
                       <img src={rec.assembledProof.imageUrl} alt="" className="w-full h-20 object-cover mt-1 border border-blue-100" />
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

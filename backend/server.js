@@ -14,6 +14,11 @@ import dChallanRoutes from "./routes/dChallanRoutes.js";
 import technicianRoutes from "./routes/technicianRoutes.js";
 import statusRoutes from "./routes/statusRoutes.js";
 import qualityRecordRoutes from "./routes/qualityRecordRoutes.js";
+import workerRoutes from "./routes/workerRoutes.js";
+import adminWorkerRoutes from "./routes/adminWorkerRoutes.js";
+import notificationRoutes from "./routes/notificationRoutes.js";
+import motorRequestRoutes from "./routes/motorRequestRoutes.js";
+import passwordSettingsRoutes from "./routes/passwordSettingsRoutes.js";
 
 
 
@@ -35,6 +40,13 @@ app.use("/api/technicians", technicianRoutes);
 app.use("/api/status", statusRoutes);
 app.use("/api/quality-record", qualityRecordRoutes);
 app.use("/api/dchallan", dChallanRoutes);
+
+/* Worker & Worker Management routes */
+app.use("/api/worker", workerRoutes);
+app.use("/api/admin/workers", adminWorkerRoutes);
+app.use("/api/notifications", notificationRoutes);
+app.use("/api/motor-requests", motorRequestRoutes);
+app.use("/api/settings/passwords", passwordSettingsRoutes);
 
 
 app.get("/", (req, res) => {

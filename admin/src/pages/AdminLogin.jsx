@@ -1,23 +1,88 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { Wrench, Mail, Lock, Loader2 } from "lucide-react";
+import { ShieldCheck, HardHat } from "lucide-react";
 import api from "../api/axios";
 import { toast } from "react-toastify";
-import { motion } from "framer-motion";
+import AuthShell, { CleanInput, PrimaryButton } from "../components/auth/AuthShell";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function AdminLogin() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ email: "", password: "" });
-  const [loading, setLoading] = useState(false);
 
-  const handleChange = (e) =>
-    setForm({ ...form, [e.target.name]: e.target.value });
+  const [tab, setTab] = useState("admin"); // "admin" | "worker"
+  const isWorker = tab === "worker";
 
-  const handleSubmit = async (e) => {
+  const [rememberMe, setRememberMe] = useState(
+    () => !!localStorage.getItem("srw_remember_email")
+  );
+
+  /* ── Admin form ── */
+  const [adminForm, setAdminForm] = useState({
+    email: localStorage.getItem("srw_remember_email") || "",
+    password: "",
+  });
+  const [adminTouched, setAdminTouched] = useState({});
+  const [adminLoading, setAdminLoading] = useState(false);
+
+  /* ── Worker form ── */
+  const [workerForm, setWorkerForm] = useState({ name: "", phone: "", pin: "" });
+  const [workerTouched, setWorkerTouched] = useState({});
+  const [workerLoading, setWorkerLoading] = useState(false);
+
+  /* ── Validation rules ── */
+  const adminErrors = (() => {
+    const e = {};
+    const email = adminForm.email.trim();
+    if (!email) e.email = "Email is required.";
+    else if (!EMAIL_RE.test(email)) e.email = "Enter a valid email address.";
+
+    if (!adminForm.password) e.password = "Password is required.";
+    else if (adminForm.password.length < 4) e.password = "Password must be at least 4 characters.";
+    return e;
+  })();
+
+  const workerErrors = (() => {
+    const e = {};
+    const name = workerForm.name.trim();
+    const phone = workerForm.phone.trim();
+    const pin = workerForm.pin.trim();
+
+    if (!name) e.name = "Worker name is required.";
+    else if (name.length < 2) e.name = "Name must be at least 2 characters.";
+
+    if (!phone) e.phone = "Phone number is required.";
+    else if (!/^\d{7,15}$/.test(phone)) e.phone = "Enter a valid phone number (7–15 digits).";
+
+    if (!pin) e.pin = "Worker PIN is required.";
+    else if (pin.length < 4) e.pin = "PIN must be at least 4 characters.";
+    return e;
+  })();
+
+  const switchTab = (next) => {
+    setTab(next);
+    setAdminTouched({});
+    setWorkerTouched({});
+  };
+
+  /* ════════ ADMIN SUBMIT ════════ */
+  const handleAdminSubmit = async (e) => {
     e.preventDefault();
+    setAdminTouched({ email: true, password: true });
+    if (Object.keys(adminErrors).length > 0) {
+      toast.error(Object.values(adminErrors)[0]);
+      return;
+    }
     try {
-      setLoading(true);
-      const { data } = await api.post("/admin/auth/login", form);
+      setAdminLoading(true);
+      const email = adminForm.email.trim();
+      const { data } = await api.post("/admin/auth/login", {
+        email,
+        password: adminForm.password,
+      });
+      if (rememberMe) localStorage.setItem("srw_remember_email", email);
+      else localStorage.removeItem("srw_remember_email");
+
       localStorage.setItem("adminToken", data.token);
       localStorage.setItem("adminInfo", JSON.stringify(data.admin));
       toast.success("Login Successful!");
@@ -25,116 +90,184 @@ export default function AdminLogin() {
     } catch (err) {
       toast.error(err.response?.data?.message || "Invalid Email or Password");
     } finally {
-      setLoading(false);
+      setAdminLoading(false);
+    }
+  };
+
+  /* ════════ WORKER SUBMIT ════════ */
+  const handleWorkerSubmit = async (e) => {
+    e.preventDefault();
+    setWorkerTouched({ name: true, phone: true, pin: true });
+    if (Object.keys(workerErrors).length > 0) {
+      toast.error(Object.values(workerErrors)[0]);
+      return;
+    }
+    try {
+      setWorkerLoading(true);
+      const { data } = await api.post("/worker/auth/login", {
+        name: workerForm.name.trim(),
+        phone: workerForm.phone.trim(),
+        pin: workerForm.pin.trim(),
+      });
+      localStorage.setItem("workerToken", data.token);
+      localStorage.setItem("workerInfo", JSON.stringify(data.worker));
+      toast.success("Worker Login Successful!");
+      navigate("/worker/quality-records");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Invalid credentials");
+    } finally {
+      setWorkerLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center font-sans selection:bg-blue-600 overflow-x-hidden">
-      
-      {/* LEFT SIDE: BRANDING (Desktop Only) */}
-      <div className="hidden lg:flex w-1/2 min-h-screen relative overflow-hidden bg-black items-center justify-center p-16 border-r border-white/5">
-        <div className="absolute inset-0 z-0">
-          <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-blue-600/10 blur-[120px]" />
-          <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/carbon-fibre.png')] opacity-10" />
-        </div>
-
-        <div className="relative z-10 w-full max-w-md">
-          <motion.div initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} className="mb-8">
-            <div className="w-20 h-20 bg-blue-600 flex items-center justify-center rounded-3xl shadow-2xl">
-              <Wrench size={40} className="text-white" />
-            </div>
-          </motion.div>
-
-          <motion.h1 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="text-6xl font-black text-white leading-tight mb-6 uppercase tracking-tighter">
-            SENTHIL <br /> <span className="text-blue-600">REWINDING WORKS</span>
-          </motion.h1>
-          <p className="text-gray-400 text-lg font-medium border-l-4 border-blue-600 pl-4 italic">
-            Workshop Management Portal.
-          </p>
-        </div>
-      </div>
-
-      {/* RIGHT SIDE: LOGIN FORM (Full width on Mobile) */}
-      <div className="flex-1 w-full max-w-lg px-4 sm:px-8 py-10">
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }} 
-          animate={{ opacity: 1, y: 0 }} 
-          className="bg-[#111] rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl border border-white/5 p-6 sm:p-10 md:p-12"
+    <AuthShell
+      accent={isWorker ? "emerald" : "blue"}
+      heroTag={isWorker ? "WORKER LOGIN." : "ADMIN LOGIN."}
+      heroSub={isWorker ? "SHOP-FLOOR QUALITY PORTAL" : "CREATE TOGETHER · SRW"}
+      prefixWord={isWorker ? "WORKER LOGIN" : "ADMIN PANEL"}
+      highlightWord="SRW"
+      subheading={isWorker ? "Please login to your worker account" : "Please login to your admin account"}
+    >
+      {/* ── Top Admin / Worker Switch (easy access above form) ── */}
+      <div className="grid grid-cols-2 gap-1.5 bg-[#f4f6fb] p-1 rounded-xl mb-5">
+        <button
+          type="button"
+          onClick={() => switchTab("admin")}
+          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all ${!isWorker
+              ? "bg-[#2658dc] text-white shadow-sm"
+              : "text-slate-500 hover:text-slate-800"
+            }`}
         >
-          {/* Mobile Logo (Visible only on Mobile) */}
-          <div className="lg:hidden flex items-center gap-3 mb-8">
-            <div className="p-3 bg-blue-600 rounded-xl">
-              <Wrench size={24} className="text-white" />
-            </div>
-            <h1 className="text-xl font-black text-white tracking-tighter uppercase">SRW Admin</h1>
-          </div>
+          <ShieldCheck size={15} />
+          Admin Login
+        </button>
 
-          <div className="mb-8">
-            <h2 className="text-2xl sm:text-3xl font-bold text-white mb-2">Admin Login</h2>
-            <p className="text-gray-500 text-sm font-medium">Please enter your credentials.</p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {/* EMAIL */}
-            <div className="space-y-2">
-              <label className="text-[10px] sm:text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Email Address</label>
-              <div className="relative group">
-                <Mail size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-600 group-focus-within:text-blue-500 transition-colors" />
-                <input
-                  name="email"
-                  type="email"
-                  value={form.email}
-                  required
-                  onChange={handleChange}
-                  placeholder="name@email.com"
-                  className="w-full pl-12 pr-4 py-3.5 sm:py-4 bg-black/40 border border-white/10 rounded-xl sm:rounded-2xl outline-none focus:border-blue-600 transition-all text-white text-sm sm:text-base"
-                />
-              </div>
-            </div>
-
-            {/* PASSWORD */}
-            <div className="space-y-2">
-              <label className="text-[10px] sm:text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Password</label>
-              <div className="relative group">
-                <Lock size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-600 group-focus-within:text-blue-500 transition-colors" />
-                <input
-                  name="password"
-                  type="password"
-                  value={form.password}
-                  required
-                  onChange={handleChange}
-                  placeholder="••••••••"
-                  className="w-full pl-12 pr-4 py-3.5 sm:py-4 bg-black/40 border border-white/10 rounded-xl sm:rounded-2xl outline-none focus:border-blue-600 transition-all text-white text-sm sm:text-base"
-                />
-              </div>
-            </div>
-
-            {/* SUBMIT BUTTON */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3.5 sm:py-4 rounded-xl sm:rounded-2xl transition-all shadow-lg shadow-blue-600/20 active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-3 mt-4"
-            >
-              {loading ? (
-                <><Loader2 className="animate-spin" size={20} /> <span className="text-sm sm:text-base">Logging in...</span></>
-              ) : (
-                <span className="text-sm sm:text-base">Login to Dashboard</span>
-              )}
-            </button>
-          </form>
-
-          <div className="mt-8 pt-6 border-t border-white/5 text-center">
-            <p className="text-gray-500 text-xs sm:text-sm">
-              New here? <Link to="/admin/register" className="text-blue-500 hover:underline font-bold">Register Account</Link>
-            </p>
-          </div>
-        </motion.div>
-        
-        <p className="text-center text-gray-600 text-[10px] sm:text-xs mt-8">
-          © {new Date().getFullYear()} Senthil Rewind Works • Admin Portal
-        </p>
+        <button
+          type="button"
+          onClick={() => switchTab("worker")}
+          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all ${isWorker
+              ? "bg-[#0D906A] text-white shadow-sm"
+              : "text-slate-500 hover:text-slate-800"
+            }`}
+        >
+          <HardHat size={15} />
+          Worker Login
+        </button>
       </div>
-    </div>
+
+      {/* ════════ ADMIN FORM ════════ */}
+      {!isWorker && (
+        <form noValidate onSubmit={handleAdminSubmit} className="space-y-3.5">
+          <CleanInput
+            accent="blue"
+            name="email"
+            type="email"
+            autoComplete="email"
+            value={adminForm.email}
+            onChange={e => setAdminForm(p => ({ ...p, email: e.target.value }))}
+            onBlur={() => setAdminTouched(p => ({ ...p, email: true }))}
+            placeholder="Email address"
+            error={adminTouched.email ? adminErrors.email : ""}
+          />
+
+          <CleanInput
+            accent="blue"
+            name="password"
+            showToggle
+            autoComplete="current-password"
+            value={adminForm.password}
+            onChange={e => setAdminForm(p => ({ ...p, password: e.target.value }))}
+            onBlur={() => setAdminTouched(p => ({ ...p, password: true }))}
+            placeholder="Password"
+            error={adminTouched.password ? adminErrors.password : ""}
+          />
+
+          <div className="flex items-center justify-between pt-0.5 pb-1">
+            <label className="flex items-center gap-2 text-xs text-slate-500 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={e => setRememberMe(e.target.checked)}
+                className="w-3.5 h-3.5 rounded border-slate-300 text-[#495AF1] focus:ring-[#495AF1]"
+              />
+              <span>Remember me</span>
+            </label>
+            <span className="text-xs text-slate-400 font-medium">Admin Portal</span>
+          </div>
+
+          <PrimaryButton
+            accent="blue"
+            label="Login"
+            loadingLabel="Logging in..."
+            loading={adminLoading}
+          />
+        </form>
+      )}
+
+      {/* ════════ WORKER FORM ════════ */}
+      {isWorker && (
+        <form noValidate onSubmit={handleWorkerSubmit} className="space-y-3.5">
+          <CleanInput
+            accent="emerald"
+            type="text"
+            autoComplete="name"
+            value={workerForm.name}
+            onChange={e => setWorkerForm(p => ({ ...p, name: e.target.value }))}
+            onBlur={() => setWorkerTouched(p => ({ ...p, name: true }))}
+            placeholder="Worker name"
+            error={workerTouched.name ? workerErrors.name : ""}
+          />
+
+          <CleanInput
+            accent="emerald"
+            type="tel"
+            inputMode="numeric"
+            autoComplete="tel"
+            value={workerForm.phone}
+            onChange={e => {
+              const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
+              setWorkerForm(p => ({ ...p, phone: digits }));
+            }}
+            onBlur={() => setWorkerTouched(p => ({ ...p, phone: true }))}
+            placeholder="Phone number"
+            error={workerTouched.phone ? workerErrors.phone : ""}
+          />
+
+          <CleanInput
+            accent="emerald"
+            showToggle
+            inputMode="numeric"
+            value={workerForm.pin}
+            onChange={e => setWorkerForm(p => ({ ...p, pin: e.target.value }))}
+            onBlur={() => setWorkerTouched(p => ({ ...p, pin: true }))}
+            placeholder="Worker PIN"
+            error={workerTouched.pin ? workerErrors.pin : ""}
+          />
+
+          <div className="pt-1">
+            <PrimaryButton
+              accent="emerald"
+              label="Worker Login"
+              loadingLabel="Logging in..."
+              loading={workerLoading}
+            />
+          </div>
+        </form>
+      )}
+
+      <p className="text-center text-xs text-slate-400 mt-5">
+        {isWorker ? (
+          "Credentials are managed by your Workshop Admin"
+        ) : (
+          <>
+            Don&apos;t have an account?{" "}
+            <Link to="/admin/register" className="text-[#2658dc] hover:underline font-semibold">
+              Signup
+            </Link>
+          </>
+        )}
+      </p>
+    </AuthShell>
   );
 }

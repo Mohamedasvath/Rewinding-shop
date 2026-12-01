@@ -5,12 +5,15 @@ import AdminServices from "./pages/AdminServices";
 import AdminLogin from "./pages/AdminLogin";
 import AdminRegister from "./pages/AdminRegister";
 import ProtectedRoute from "./routes/ProtectedRoute";
+import WorkerProtectedRoute from "./routes/WorkerProtectedRoute";
 import AllCustomers from "./pages/AllCustomers";
 import AdminSettings from "./pages/AdminSettings";
 import AdminQualityRecordForm from "./pages/AdminQualityRecordForm";
 import QualityRecordView from "./pages/QualityRecordView";
 import AdminDChallan from "./pages/AdminChallan";
 import TechnicianWorkStatus from "./pages/TechnicianWorkStatus";
+import WorkerManagement from "./pages/WorkerManagement";
+import PendingRequests from "./pages/PendingRequests";
 
 function App() {
   return (
@@ -21,7 +24,7 @@ function App() {
       <Route path="/admin/login" element={<AdminLogin />} />
       <Route path="/admin/register" element={<AdminRegister />} />
 
-      {/* PROTECTED ROUTES */}
+      {/* ADMIN PROTECTED ROUTES */}
       <Route
         path="/admin"
         element={
@@ -38,6 +41,22 @@ function App() {
         <Route path="settings" element={<AdminSettings />} />
         <Route path="d-challan" element={<AdminDChallan />} />
         <Route path="technician-status" element={<TechnicianWorkStatus />} />
+        <Route path="workers" element={<WorkerManagement />} />
+        <Route path="customer-requests" element={<PendingRequests />} />
+        <Route path="motor-requests" element={<Navigate to="/admin/customer-requests" replace />} />
+      </Route>
+
+      {/* WORKER PROTECTED ROUTES */}
+      <Route
+        path="/worker"
+        element={
+          <WorkerProtectedRoute>
+            <AdminLayout />
+          </WorkerProtectedRoute>
+        }
+      >
+        <Route index element={<Navigate to="quality-records" replace />} />
+        <Route path="quality-records" element={<AdminQualityRecordForm />} />
       </Route>
     </Routes>
   );

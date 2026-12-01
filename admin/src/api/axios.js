@@ -4,13 +4,22 @@ const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL,
 });
 
-// Attach token automatically
+// Attach the right token automatically
+// Worker routes use workerToken; everything else uses adminToken
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("adminToken");
+  const workerToken = localStorage.getItem("workerToken");
+  const adminToken  = localStorage.getItem("adminToken");
 
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  // Worker auth routes — always use workerToken if present
+  const url = config.url || "";
+  const isWorkerRoute = url.startsWith("/worker/");
+
+  if (isWorkerRoute && workerToken) {
+    config.headers.Authorization = `Bearer ${workerToken}`;
+  } else if (adminToken) {
+    config.headers.Authorization = `Bearer ${adminToken}`;
   }
+  // If neither token exists, send without Authorization header
 
   return config;
 });

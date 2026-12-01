@@ -9,10 +9,6 @@ import { toast } from "react-toastify";
 
 const BACKEND = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
-/* ── Silent 2-digit generators — never shown to user ── */
-const genSRF = () => `SRF-${String(Math.floor(Math.random() * 90) + 10)}`;
-const genTRK = () => `TRK-${String(Math.floor(Math.random() * 90) + 10)}`;
-
 export default function ServiceRequestForm() {
   const [success, setSuccess]           = useState(false);
   const [customerName, setCustomerName] = useState("");
@@ -30,54 +26,69 @@ export default function ServiceRequestForm() {
 function ServiceForm({ setSuccess, setCustomerName }) {
   const [form, setForm] = useState({
     customerName: "",
-    phone: "",
-    address: "",
-    make: "",
-    hp: "",
+    phone:        "",
+    address:      "",
+    make:         "",
+    hp:           "",
     serialNumber: "",
-    problem: ""
+    problem:      ""
   });
+  const [touched, setTouched] = useState({});
   const [loading, setLoading] = useState(false);
+
+  /* ── Validation rules ── */
+  const validate = (f) => {
+    const e = {};
+    if (!f.customerName.trim())          e.customerName = "Name is required";
+    if (!f.phone.trim())                 e.phone        = "Phone number is required";
+    else if (!/^\d{7,15}$/.test(f.phone.replace(/[\s\-+()\u00A0]/g, "")))
+                                         e.phone        = "Enter a valid phone number";
+    if (!f.address.trim())               e.address      = "Address is required";
+    if (!f.problem.trim())               e.problem      = "Please describe the problem";
+    return e;
+  };
+
+  const errors = validate(form);
+  const isValid = Object.keys(errors).length === 0;
 
   const handleChange = (e) =>
     setForm(prev => ({ ...prev, [e.target.name]: e.target.value }));
 
+  const handleBlur = (e) =>
+    setTouched(prev => ({ ...prev, [e.target.name]: true }));
+
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!form.customerName.trim()) return toast.error("Customer name is required");
-    if (!form.phone.trim())        return toast.error("Phone number is required");
-    if (!form.address.trim())      return toast.error("Address is required");
-    if (!form.problem.trim())      return toast.error("Problem description is required");
+    /* Mark all fields touched so errors show */
+    setTouched({ customerName: true, phone: true, address: true, problem: true });
+
+    if (!isValid) {
+      toast.error(Object.values(errors)[0]);
+      return;
+    }
 
     setLoading(true);
     try {
       const payload = {
-        srfNumber:         genSRF(),               // e.g. SRF-47 — admin will update
-        trackingCode:      genTRK(),               // e.g. TRK-83 — admin will update
         customerName:      form.customerName.trim(),
         phone:             form.phone.trim(),
         address:           form.address.trim(),
-        technician:        "",
-        stage:             "Pending",
         motorDetails: {
-          make:            form.make.trim(),
-          hp:              form.hp.trim(),
-          serialNumber:    form.serialNumber.trim(),
-          gatePassNumber:  ""
+          make:         form.make.trim(),
+          hp:           form.hp.trim(),
+          serialNumber: form.serialNumber.trim(),
         },
         natureOfComplaint: form.problem.trim(),
       };
 
-      const response = await axios.post(`${BACKEND}/service`, payload);
+      const response = await axios.post(`${BACKEND}/motor-requests`, payload);
 
       if (response.status === 201 || response.status === 200) {
         setCustomerName(form.customerName.trim());
         setSuccess(true);
-        setForm({
-          customerName: "", phone: "", address: "",
-          make: "", hp: "", serialNumber: "", problem: ""
-        });
+        setForm({ customerName: "", phone: "", address: "", make: "", hp: "", serialNumber: "", problem: "" });
+        setTouched({});
       }
     } catch (err) {
       console.error("Submit error:", err.response?.data || err);
@@ -86,6 +97,16 @@ function ServiceForm({ setSuccess, setCustomerName }) {
       setLoading(false);
     }
   };
+
+  /* ── Helpers for inline error state ── */
+  const fieldErr  = (name) => touched[name] && errors[name];
+  const fieldOk   = (name) => touched[name] && !errors[name] && form[name].trim();
+  const borderCls = (name) =>
+    fieldErr(name)
+      ? "border-red-500 focus:border-red-500"
+      : fieldOk(name)
+        ? "border-emerald-500 focus:border-emerald-500"
+        : "border-white/20 focus:border-blue-500";
 
   return (
     <div className="flex items-center justify-center py-20 px-6 relative z-10">
@@ -107,48 +128,97 @@ function ServiceForm({ setSuccess, setCustomerName }) {
 
         {/* Customer Info */}
         <div className="grid md:grid-cols-2 gap-8">
-          <Input icon={<User size={16}/>}  label="Customer Name *"  name="customerName" value={form.customerName} onChange={handleChange} />
-          <Input icon={<Phone size={16}/>} label="Contact Number *" name="phone"        value={form.phone}        onChange={handleChange} type="tel" />
+          {/* Customer Name */}
+          <div className="space-y-2">
+            <label className="text-[11px] font-bold uppercase tracking-widest text-gray-400 flex items-center gap-2 px-1">
+              <span className="text-blue-500"><User size={16}/></span> Customer Name <span className="text-red-400">*</span>
+            </label>
+            <div className={`flex items-center gap-3 border rounded-xl px-4 py-3 bg-[#111111] transition-all ${borderCls("customerName")}`}>
+              <input
+                name="customerName"
+                value={form.customerName}
+                onChange={handleChange}
+                onBlur={handleBlur}
+                placeholder="Your full name"
+                className="w-full outline-none bg-transparent text-sm text-white placeholder-white/20"
+              />
+            </div>
+            {fieldErr("customerName") && <p className="text-red-400 text-[11px] px-1">{errors.customerName}</p>}
+          </div>
+
+          {/* Phone */}
+          <div className="space-y-2">
+            <label className="text-[11px] font-bold uppercase tracking-widest text-gray-400 flex items-center gap-2 px-1">
+              <span className="text-blue-500"><Phone size={16}/></span> Contact Number <span className="text-red-400">*</span>
+            </label>
+            <div className={`flex items-center gap-3 border rounded-xl px-4 py-3 bg-[#111111] transition-all ${borderCls("phone")}`}>
+              <input
+                name="phone"
+                type="tel"
+                inputMode="numeric"
+                value={form.phone}
+                onChange={(e) => {
+                  /* Allow digits, spaces, +, -, (, ) only */
+                  const val = e.target.value.replace(/[^\d\s\+\-\(\)]/g, "");
+                  setForm(prev => ({ ...prev, phone: val }));
+                }}
+                onBlur={handleBlur}
+                placeholder="e.g. 9876543210"
+                className="w-full outline-none bg-transparent text-sm text-white placeholder-white/20"
+              />
+            </div>
+            {fieldErr("phone") && <p className="text-red-400 text-[11px] px-1">{errors.phone}</p>}
+          </div>
         </div>
 
         {/* Address */}
-        <div className="space-y-3">
+        <div className="space-y-2">
           <label className="text-[12px] font-bold uppercase tracking-widest text-white flex items-center gap-2 px-1">
-            <MapPin size={16} className="text-blue-500" /> Pick-up Address *
+            <MapPin size={16} className="text-blue-500" /> Pick-up Address <span className="text-red-400">*</span>
           </label>
           <textarea
             name="address"
             value={form.address}
             onChange={handleChange}
+            onBlur={handleBlur}
             placeholder="Street, City, State..."
-            className="w-full h-24 bg-[#111111] border border-white/20 rounded-xl p-5 outline-none focus:border-blue-500 transition-all text-white resize-none placeholder-white/20"
+            className={`w-full h-24 bg-[#111111] border rounded-xl p-5 outline-none transition-all text-white resize-none placeholder-white/20 ${borderCls("address")}`}
           />
+          {fieldErr("address") && <p className="text-red-400 text-[11px] px-1">{errors.address}</p>}
         </div>
 
-        {/* Motor Specs */}
-        <div className="pt-10 border-t border-white/10 space-y-8">
+        {/* Motor Specs (all optional) */}
+        <div className="pt-10 border-t border-white/10 space-y-5">
           <h3 className="text-[11px] font-black uppercase tracking-[0.3em] text-blue-500 flex items-center gap-2">
-            <Settings size={14} /> Machine Specifications
+            <Settings size={14} /> Machine Specifications <span className="text-white/30 font-normal normal-case tracking-normal">(optional)</span>
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <Input icon={<Factory size={14}/>} label="Make"       name="make"         value={form.make}         onChange={handleChange} placeholder="e.g. Siemens" />
-            <Input icon={<Zap size={14}/>}     label="HP"         name="hp"           value={form.hp}           onChange={handleChange} placeholder="e.g. 5" />
+            <Input icon={<Zap size={14}/>}     label="HP"         name="hp"           value={form.hp}           onChange={handleChange} placeholder="e.g. 5"  inputMode="numeric" pattern="[0-9]*" />
             <Input icon={<Hash size={14}/>}    label="Serial No." name="serialNumber" value={form.serialNumber} onChange={handleChange} placeholder="S/N" />
           </div>
         </div>
 
         {/* Problem */}
-        <div className="space-y-3">
+        <div className="space-y-2">
           <label className="text-[12px] font-bold uppercase tracking-widest text-orange-400 flex items-center gap-2 px-1">
-            <Wrench size={16} /> Problem Description *
+            <Wrench size={16} /> Problem Description <span className="text-red-400">*</span>
           </label>
           <textarea
             name="problem"
             value={form.problem}
             onChange={handleChange}
+            onBlur={handleBlur}
             placeholder="Describe the issue in detail..."
-            className="w-full h-24 bg-[#111111] border border-white/20 rounded-xl p-5 outline-none focus:border-orange-500 transition-all text-white resize-none placeholder-white/20"
+            className={`w-full h-24 bg-[#111111] border rounded-xl p-5 outline-none transition-all text-white resize-none placeholder-white/20 ${
+              fieldErr("problem")
+                ? "border-red-500"
+                : fieldOk("problem")
+                  ? "border-emerald-500"
+                  : "border-white/20 focus:border-orange-500"
+            }`}
           />
+          {fieldErr("problem") && <p className="text-red-400 text-[11px] px-1">{errors.problem}</p>}
         </div>
 
         {/* Submit */}

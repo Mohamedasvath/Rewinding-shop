@@ -57,7 +57,7 @@ export default function ResponsiveAwardLanding() {
       {/* 1. HERO SECTION - UPDATED BRANDING & CONTENT */}
       <Section className="snap-start bg-black !pt-0">
         <div className="absolute inset-0 z-0 opacity-40">
-          <img src={herobg} className="w-full h-full object-cover grayscale" alt="Industrial Hero Background" />
+          <img src='https://t4.ftcdn.net/jpg/22/20/10/55/360_F_2220105504_g6ZuENiVRnTp5GxNv6n52w89BY2QJGAE.jpg' className="w-full h-full object-cover grayscale-75 " alt="Industrial Hero Background" />
           <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-transparent to-black" />
         </div>
         
@@ -116,7 +116,7 @@ export default function ResponsiveAwardLanding() {
             <img
               src="https://images.unsplash.com/photo-1649038780045-235e4b6e40b4?w=600" 
               alt="Industrial Motor Repair"
-              className="w-full h-[350px] md:h-[500px] object-cover rounded-2xl shadow-2xl grayscale"
+              className="w-full h-[350px] md:h-[500px] object-cover rounded-2xl shadow-2xl "
             />
             <div className="absolute inset-0 bg-gradient-to-tr from-black/40 to-transparent rounded-2xl" />
           </div>

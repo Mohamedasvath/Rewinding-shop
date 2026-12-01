@@ -517,15 +517,37 @@ export default function QualityRecordView() {
   const [showFilters, setShowFilters] = useState(false);
 
   /* ══════════════════════════════════════════════
-     PASSWORD LOCK
-     — Always requires authentication on every visit.
+     PASSWORD LOCK (verified via System Settings backend)
+     — Always requires authentication on every visit
+       unless Admin explicitly enabled open access.
      — Uses fixed full-viewport overlay so it cannot
        be scrolled past or bypassed.
   ══════════════════════════════════════════════ */
-  const ADMIN_PASSWORD = "admin123";
-  const [isUnlocked, setIsUnlocked] = useState(false);
-  const [pwInput, setPwInput] = useState("");
-  const [pwError, setPwError] = useState("");
+  const [isUnlocked, setIsUnlocked]         = useState(false);
+  const [checkingLock, setCheckingLock]     = useState(true);
+  const [lockConfigured, setLockConfigured] = useState(true);
+  const [verifying, setVerifying]           = useState(false);
+  const [pwInput, setPwInput]               = useState("");
+  const [pwError, setPwError]               = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api.get("/settings/passwords/qualityRecordView")
+      .then(({ data }) => {
+        if (!active) return;
+        setLockConfigured(!!data?.configured);
+        if (!data?.configured && data?.allowOpenWithoutPassword) {
+          setIsUnlocked(true);
+        }
+      })
+      .catch(() => {
+        if (active) setLockConfigured(true);
+      })
+      .finally(() => {
+        if (active) setCheckingLock(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   /* Block background scroll while locked */
   useEffect(() => {
@@ -537,13 +559,28 @@ export default function QualityRecordView() {
     return () => { document.body.style.overflow = ""; };
   }, [isUnlocked]);
 
-  const handleUnlock = () => {
-    if (pwInput.trim() === ADMIN_PASSWORD) {
-      setIsUnlocked(true);
-      setPwError("");
-    } else {
-      setPwError("Incorrect password. Please try again.");
+  const handleUnlock = async () => {
+    if (!pwInput.trim() || verifying) return;
+    setVerifying(true);
+    setPwError("");
+    try {
+      const { data } = await api.post("/settings/passwords/verify", {
+        section:  "qualityRecordView",
+        password: pwInput,
+      });
+      if (data?.valid) {
+        setIsUnlocked(true);
+        setPwError("");
+        setPwInput("");
+      } else {
+        setPwError("Incorrect password. Please try again.");
+        setPwInput("");
+      }
+    } catch (err) {
+      setPwError(err.response?.data?.message || "Incorrect password. Please try again.");
       setPwInput("");
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -827,7 +864,16 @@ export default function QualityRecordView() {
       ══════════════════════════════════════════════ */}
       {!isUnlocked && (
         <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm mx-auto p-6 sm:p-8 flex flex-col items-center gap-5">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm mx-auto p-6 sm:p-8 flex flex-col items-center gap-5 relative">
+
+            {/* CLOSE BUTTON */}
+            <button
+              onClick={() => navigate(-1)}
+              className="absolute top-3 right-3 p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-all"
+              aria-label="Close"
+            >
+              <X size={18} />
+            </button>
 
             {/* ICON */}
             <div className="p-4 bg-blue-600 rounded-2xl shadow-lg shadow-blue-200">
@@ -845,37 +891,56 @@ export default function QualityRecordView() {
             </div>
 
             {/* INPUT FIELD + ERROR + BUTTON */}
-            <div className="w-full flex flex-col gap-3">
-              <input
-                type="password"
-                placeholder="Admin password"
-                value={pwInput}
-                autoFocus
-                onChange={(e) => { setPwInput(e.target.value); setPwError(""); }}
-                onKeyDown={(e) => { if (e.key === "Enter") handleUnlock(); }}
-                className={`w-full px-4 py-3 rounded-xl border text-sm outline-none transition-all
-                  ${pwError
-                    ? "border-red-400 bg-red-50 focus:ring-2 focus:ring-red-200"
-                    : "border-slate-200 bg-slate-50 focus:ring-2 focus:ring-blue-200 focus:border-blue-400"
-                  }`}
-              />
-
-              {/* ERROR MESSAGE */}
-              {pwError && (
-                <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                  <AlertTriangle size={14} className="text-red-500 shrink-0" />
-                  <p className="text-xs text-red-600 font-semibold">{pwError}</p>
+            {checkingLock ? (
+              <div className="py-4 text-center text-xs font-bold text-slate-400">
+                Checking security settings...
+              </div>
+            ) : !lockConfigured ? (
+              <div className="w-full flex flex-col gap-3">
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-800 font-semibold text-center leading-relaxed">
+                  No password is configured for Q-Record View yet. Please set a password in System Settings.
                 </div>
-              )}
+                <button
+                  onClick={() => navigate("/admin/settings")}
+                  className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-black rounded-xl transition-all shadow-md shadow-blue-200 text-sm tracking-wide"
+                >
+                  Go to System Settings
+                </button>
+              </div>
+            ) : (
+              <div className="w-full flex flex-col gap-3">
+                <input
+                  type="password"
+                  placeholder="Admin password"
+                  value={pwInput}
+                  autoFocus
+                  onChange={(e) => { setPwInput(e.target.value); setPwError(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") handleUnlock(); }}
+                  className={`w-full px-4 py-3 rounded-xl border text-sm outline-none transition-all
+                    ${pwError
+                      ? "border-red-400 bg-red-50 focus:ring-2 focus:ring-red-200"
+                      : "border-slate-200 bg-slate-50 focus:ring-2 focus:ring-blue-200 focus:border-blue-400"
+                    }`}
+                />
 
-              {/* UNLOCK BUTTON */}
-              <button
-                onClick={handleUnlock}
-                className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-black rounded-xl transition-all shadow-md shadow-blue-200 text-sm tracking-wide"
-              >
-                Unlock Access
-              </button>
-            </div>
+                {/* ERROR MESSAGE */}
+                {pwError && (
+                  <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    <AlertTriangle size={14} className="text-red-500 shrink-0" />
+                    <p className="text-xs text-red-600 font-semibold">{pwError}</p>
+                  </div>
+                )}
+
+                {/* UNLOCK BUTTON */}
+                <button
+                  onClick={handleUnlock}
+                  disabled={verifying || !pwInput.trim()}
+                  className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 active:scale-[0.98] text-white font-black rounded-xl transition-all shadow-md shadow-blue-200 text-sm tracking-wide"
+                >
+                  {verifying ? "Verifying..." : "Unlock Access"}
+                </button>
+              </div>
+            )}
 
             <p className="text-[10px] text-slate-400 font-medium text-center">
               This page is restricted to authorized admins only.

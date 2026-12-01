@@ -156,6 +156,23 @@ const qualityRecordSchema = new mongoose.Schema({
   /* ───────── SIGNATURE ───────── */
   authorizedSignature: String,
 
+  /* ───────── PROCESS TECHNICIANS (multi-assign, backward-compatible) ───────── */
+  /* Stores arrays of technician names per process step.
+     Existing single-string processDetails fields are preserved unchanged. */
+  processTechnicians: {
+    dismantled:  { type: [String], default: [] },
+    wireRemoved: { type: [String], default: [] },
+    rewound:     { type: [String], default: [] },
+    assembled:   { type: [String], default: [] },
+  },
+
+  /* ───────── UPLOADED BY (Worker) ───────── */
+  /* Optional — null for admin-created records (backward-compatible) */
+  uploadedBy: {
+    workerId:   { type: "ObjectId", ref: "Worker", default: null },
+    workerName: { type: String,     default: null },
+  },
+
 }, { timestamps: true });
 
 export default mongoose.model("QualityRecord", qualityRecordSchema);
